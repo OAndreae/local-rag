@@ -22,3 +22,6 @@ target
 
 # Downloaded ONNX models
 models/
+
+# Cloned documentation sources
+docs/react/
