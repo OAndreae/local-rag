@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
@@ -34,6 +34,61 @@ pub(crate) fn derive_dest(url: &str) -> Result<PathBuf> {
     }
 
     Ok(PathBuf::from(segment))
+}
+
+enum CloneMethod {
+    Https,
+    // Ssh,  // future: handle ssh:// and git@ URLs
+}
+
+impl CloneMethod {
+    fn from_url(url: &str) -> Result<Self> {
+        if url.starts_with("https://") {
+            return Ok(CloneMethod::Https);
+        }
+        bail!("unsupported URL scheme in `{url}`")
+    }
+}
+
+/// Clone a git repository at `url` into `dest`.
+///
+/// `dest` is resolved against the process CWD before the existence check.
+/// Errors if `dest` already exists, `git` is not on PATH, or the clone fails.
+pub fn clone_repo(url: &str, dest: &Path) -> Result<()> {
+    let method = CloneMethod::from_url(url)?;
+
+    let abs_dest = std::env::current_dir()?.join(dest);
+    if abs_dest.exists() {
+        bail!(
+            "destination `{}` already exists; \
+             remove it or use `--dest` to choose a different path",
+            dest.display()
+        );
+    }
+
+    match method {
+        CloneMethod::Https => clone_https(url, &abs_dest),
+    }
+}
+
+fn clone_https(url: &str, dest: &Path) -> Result<()> {
+    let output = std::process::Command::new("git")
+        .args(["clone", "--depth=1", url, dest.to_str().unwrap()])
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                anyhow::anyhow!("`git` is required but was not found on PATH")
+            } else {
+                anyhow::anyhow!("failed to run git: {e}")
+            }
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("git clone failed:\n{stderr}");
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -83,5 +138,13 @@ mod tests {
             derive_dest("https://github.com/foo/git").unwrap(),
             PathBuf::from("git")
         );
+    }
+
+    #[test]
+    fn test_clone_repo_dest_already_exists_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        // dest already exists — clone_repo should error before touching git
+        let err = clone_repo("https://github.com/foo/bar", dir.path()).unwrap_err();
+        assert!(err.to_string().contains("already exists"));
     }
 }
