@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -45,20 +45,12 @@ fn download_file(url: &str, dest: &Path) -> Result<()> {
         .call()
         .with_context(|| format!("Failed to download {url}"))?;
 
-    let mut body = response.into_body();
     let tmp_path = dest.with_extension("tmp");
     let mut file = fs::File::create(&tmp_path)
         .with_context(|| format!("Failed to create {}", tmp_path.display()))?;
 
-    let mut buf = vec![0u8; 8192];
-    loop {
-        let n = body.as_reader().read(&mut buf)
-            .context("Failed to read download stream")?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n])?;
-    }
+    io::copy(&mut response.into_body().into_reader(), &mut file)
+        .context("Failed to write download to file")?;
 
     file.flush()?;
     drop(file);

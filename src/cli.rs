@@ -145,7 +145,7 @@ fn cmd_index(config: &Config, path: &PathBuf, name: Option<String>) -> Result<()
         .collect();
 
     // Load embedder
-    let embedder = Embedder::load(&config.models_dir())?;
+    let mut embedder = Embedder::load(&config.models_dir())?;
     let dim = embedder.dim();
     let mut vector_store = VectorStore::create(&repo_dir.join("vectors.idx"), dim)?;
 
@@ -215,7 +215,7 @@ fn cmd_query(
         anyhow::bail!("No indexed repositories. Run `rag index <path>` first.");
     }
 
-    let embedder = Embedder::load(&config.models_dir())?;
+    let mut embedder = Embedder::load(&config.models_dir())?;
     let query_embedding = embedder.embed_one(query)?;
 
     let results = search::search_repos(config, &repos, &query_embedding, top_k, repo_filter)?;

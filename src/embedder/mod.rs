@@ -35,7 +35,7 @@ impl Embedder {
         #[cfg(feature = "onnx")]
         {
             let model_dir = models_dir.join("snowflake-arctic-embed-s");
-            if !model_dir.join("model.onnx").exists() {
+            if !model_dir.join("model.onnx").exists() || !model_dir.join("tokenizer.json").exists() {
                 download::download_model(&model_dir)?;
             }
             let tokenizer = tokenizer::Tokenizer::load(&model_dir.join("tokenizer.json"))?;
@@ -63,8 +63,8 @@ impl Embedder {
         }
     }
 
-    pub fn embed_one(&self, text: &str) -> Result<Vec<f32>> {
-        match &self.inner {
+    pub fn embed_one(&mut self, text: &str) -> Result<Vec<f32>> {
+        match &mut self.inner {
             #[cfg(feature = "onnx")]
             EmbedderInner::Onnx { model, tokenizer } => {
                 let enc = tokenizer.encode(text)?;
@@ -74,8 +74,8 @@ impl Embedder {
         }
     }
 
-    pub fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        match &self.inner {
+    pub fn embed_batch(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        match &mut self.inner {
             #[cfg(feature = "onnx")]
             EmbedderInner::Onnx { model, tokenizer } => {
                 let encodings = tokenizer.encode_batch(texts)?;
@@ -86,9 +86,7 @@ impl Embedder {
                 }
                 Ok(results)
             }
-            EmbedderInner::Hash(h) => {
-                Ok(texts.iter().map(|t| h.embed(t)).collect())
-            }
+            EmbedderInner::Hash(h) => Ok(texts.iter().map(|t| h.embed(t)).collect()),
         }
     }
 }
