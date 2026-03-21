@@ -3,6 +3,37 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+#[derive(Clone, Debug)]
+pub enum IndexSource {
+    Url(String),
+    Path(PathBuf),
+}
+
+impl IndexSource {
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        if s.starts_with("https://") {
+            return Ok(IndexSource::Url(s.to_string()));
+        }
+        if s.starts_with("http://") {
+            return Err("only HTTPS URLs are supported".to_string());
+        }
+        Ok(IndexSource::Path(PathBuf::from(s)))
+    }
+}
+
+impl std::fmt::Display for IndexSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IndexSource::Url(u) => write!(f, "{u}"),
+            IndexSource::Path(p) => write!(f, "{}", p.display()),
+        }
+    }
+}
+
+fn parse_index_source(s: &str) -> std::result::Result<IndexSource, String> {
+    IndexSource::from_str(s)
+}
+
 use crate::chunker::ChunkerConfig;
 use crate::config::Config;
 use crate::embedder::Embedder;
@@ -25,8 +56,12 @@ pub struct Cli {
 pub enum Commands {
     /// Index a repository's markdown files
     Index {
-        /// Path to the repository root
-        path: PathBuf,
+        /// Path or HTTPS URL to a repository
+        #[arg(value_parser = parse_index_source)]
+        source: IndexSource,
+        /// Where to clone a URL (default: derived from repo name)
+        #[arg(long)]
+        dest: Option<PathBuf>,
         /// Embedding profile: "fast" (arctic-embed-s, 384d) or "quality" (future)
         #[arg(long, default_value = "fast")]
         profile: String,
@@ -72,10 +107,11 @@ pub fn run(cli: Cli) -> Result<()> {
 
     match cli.command {
         Commands::Index {
-            path,
+            source,
+            dest,
             profile: _profile,
             name,
-        } => cmd_index(&config, &path, name),
+        } => cmd_index(&config, source, dest, name),
         Commands::Query {
             query,
             top_k,
@@ -91,9 +127,26 @@ pub fn run(cli: Cli) -> Result<()> {
     }
 }
 
-fn cmd_index(config: &Config, path: &PathBuf, name: Option<String>) -> Result<()> {
-    let path = std::fs::canonicalize(path)
-        .with_context(|| format!("Cannot resolve path: {}", path.display()))?;
+fn cmd_index(
+    config: &Config,
+    source: IndexSource,
+    dest: Option<PathBuf>,
+    name: Option<String>,
+) -> Result<()> {
+    let unresolved_path = match source {
+        IndexSource::Path(p) => p,
+        IndexSource::Url(url) => {
+            let d = match dest {
+                Some(d) => d,
+                None => crate::clone::derive_dest(&url)?,
+            };
+            crate::clone::clone_repo(&url, &d)?;
+            d
+        }
+    };
+
+    let path = std::fs::canonicalize(&unresolved_path)
+        .with_context(|| format!("Cannot resolve path: {}", unresolved_path.display()))?;
 
     let repo_name = name.unwrap_or_else(|| {
         path.file_name()
@@ -224,4 +277,27 @@ fn cmd_query(
     println!("{output}");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_index_source_parses_https_url() {
+        let src = IndexSource::from_str("https://github.com/foo/bar").unwrap();
+        assert!(matches!(src, IndexSource::Url(_)));
+    }
+
+    #[test]
+    fn test_index_source_parses_local_path() {
+        let src = IndexSource::from_str("docs/react").unwrap();
+        assert!(matches!(src, IndexSource::Path(_)));
+    }
+
+    #[test]
+    fn test_index_source_rejects_http() {
+        let err = IndexSource::from_str("http://github.com/foo/bar").unwrap_err();
+        assert!(err.contains("only HTTPS URLs are supported"));
+    }
 }
