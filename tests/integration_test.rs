@@ -194,3 +194,65 @@ fn test_help_flag() {
     assert!(stdout.contains("query"));
     assert!(stdout.contains("repos"));
 }
+
+#[test]
+fn test_index_rejects_http_url() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rag"))
+        .env("RAG_DATA_DIR", data_dir.path())
+        .args(["index", "http://github.com/foo/bar"])
+        .output()
+        .expect("Failed to run rag index");
+
+    assert!(
+        !output.status.success(),
+        "rag index should reject http:// URLs"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("only HTTPS URLs are supported"),
+        "Expected helpful error message, got: {stderr}"
+    );
+}
+
+#[test]
+fn test_index_url_dest_already_exists_errors() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let dest_dir = tempfile::tempdir().unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rag"))
+        .env("RAG_DATA_DIR", data_dir.path())
+        .args([
+            "index",
+            "https://github.com/foo/bar",
+            "--dest",
+            dest_dir.path().to_str().unwrap(),
+        ])
+        .output()
+        .expect("Failed to run rag index");
+
+    assert!(
+        !output.status.success(),
+        "rag index should error when dest already exists"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("already exists"),
+        "Expected 'already exists' error, got: {stderr}"
+    );
+}
+
+#[test]
+fn test_index_help_shows_dest_flag() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rag"))
+        .args(["index", "--help"])
+        .output()
+        .expect("Failed to run rag index --help");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success());
+    assert!(
+        stdout.contains("--dest"),
+        "Expected --dest flag in help output, got: {stdout}"
+    );
+}
