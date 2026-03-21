@@ -18,12 +18,13 @@ pub(crate) fn derive_dest(url: &str) -> Result<PathBuf> {
         .nth(1)
         .unwrap_or("");
 
-    let segment = path_part
+    let raw_segment = path_part
         .trim_end_matches('/')
         .rsplit('/')
         .next()
-        .unwrap_or("")
-        .trim_end_matches(".git");
+        .unwrap_or("");
+
+    let segment = raw_segment.strip_suffix(".git").unwrap_or(raw_segment);
 
     if segment.is_empty() {
         bail!(
@@ -73,5 +74,14 @@ mod tests {
     fn test_derive_dest_empty_segment_errors() {
         let err = derive_dest("https://github.com/").unwrap_err();
         assert!(err.to_string().contains("cannot derive a destination name"));
+    }
+
+    #[test]
+    fn test_derive_dest_no_false_trim_of_git_chars() {
+        // A repo literally named "git" must not be incorrectly trimmed to "".
+        assert_eq!(
+            derive_dest("https://github.com/foo/git").unwrap(),
+            PathBuf::from("git")
+        );
     }
 }

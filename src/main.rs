@@ -1,4 +1,5 @@
 mod chunker;
+mod clone;
 mod cli;
 mod config;
 mod embedder;
