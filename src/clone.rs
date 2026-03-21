@@ -73,7 +73,8 @@ pub fn clone_repo(url: &str, dest: &Path) -> Result<()> {
 
 fn clone_https(url: &str, dest: &Path) -> Result<()> {
     let output = std::process::Command::new("git")
-        .args(["clone", "--depth=1", url, dest.to_str().unwrap()])
+        .args(["clone", "--depth=1", url])
+        .arg(dest)
         .output()
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
