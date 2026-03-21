@@ -27,8 +27,10 @@ impl std::str::FromStr for IndexSource {
         if s.starts_with("https://") {
             return Ok(IndexSource::Url(s.to_string()));
         }
-        if s.starts_with("http://") {
-            return Err("only HTTPS URLs are supported".to_string());
+        if s.contains("://") {
+            return Err(format!(
+                "unsupported URL scheme in `{s}`; only HTTPS URLs are supported"
+            ));
         }
         Ok(IndexSource::Path(PathBuf::from(s)))
     }
@@ -57,7 +59,7 @@ pub enum Commands {
         /// Path or HTTPS URL to a repository
         #[arg(value_parser = clap::value_parser!(IndexSource))]
         source: IndexSource,
-        /// Where to clone a URL (default: derived from repo name)
+        /// Where to clone the repository (only valid with a URL source; default: derived from repo name)
         #[arg(long)]
         dest: Option<PathBuf>,
         /// Embedding profile: "fast" (arctic-embed-s, 384d) or "quality" (future)
@@ -131,6 +133,12 @@ fn cmd_index(
     dest: Option<PathBuf>,
     name: Option<String>,
 ) -> Result<()> {
+    if let IndexSource::Path(_) = &source {
+        if dest.is_some() {
+            anyhow::bail!("`--dest` is only valid when indexing a URL source");
+        }
+    }
+
     let unresolved_path = match source {
         IndexSource::Path(p) => p,
         IndexSource::Url(url) => {
@@ -298,12 +306,25 @@ mod tests {
         let err = "http://github.com/foo/bar"
             .parse::<IndexSource>()
             .unwrap_err();
+        assert!(err.contains("unsupported URL scheme in `http://github.com/foo/bar`"));
         assert!(err.contains("only HTTPS URLs are supported"));
     }
 
     #[test]
-    fn test_index_source_treats_other_schemes_as_path() {
-        let src = "ftp://example.com/repo".parse::<IndexSource>().unwrap();
-        assert!(matches!(src, IndexSource::Path(_)));
+    fn test_index_source_rejects_ftp() {
+        let err = "ftp://example.com/repo"
+            .parse::<IndexSource>()
+            .unwrap_err();
+        assert!(err.contains("unsupported URL scheme in `ftp://example.com/repo`"));
+        assert!(err.contains("only HTTPS URLs are supported"));
+    }
+
+    #[test]
+    fn test_index_source_rejects_git_scheme() {
+        let err = "git://github.com/foo/bar"
+            .parse::<IndexSource>()
+            .unwrap_err();
+        assert!(err.contains("unsupported URL scheme in `git://github.com/foo/bar`"));
+        assert!(err.contains("only HTTPS URLs are supported"));
     }
 }

@@ -54,7 +54,7 @@ impl CloneMethod {
 ///
 /// `dest` is resolved against the process CWD before the existence check.
 /// Errors if `dest` already exists, `git` is not on PATH, or the clone fails.
-pub fn clone_repo(url: &str, dest: &Path) -> Result<()> {
+pub(crate) fn clone_repo(url: &str, dest: &Path) -> Result<()> {
     let method = CloneMethod::from_url(url)?;
 
     let abs_dest = std::env::current_dir()?.join(dest);
@@ -62,7 +62,7 @@ pub fn clone_repo(url: &str, dest: &Path) -> Result<()> {
         bail!(
             "destination `{}` already exists; \
              remove it or use `--dest` to choose a different path",
-            dest.display()
+            abs_dest.display()
         );
     }
 
