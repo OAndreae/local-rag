@@ -3,14 +3,27 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+use crate::chunker::ChunkerConfig;
+use crate::config::Config;
+use crate::embedder::Embedder;
+use crate::index::chunks::ChunkStore;
+use crate::index::manifest::Manifest;
+use crate::index::store::VectorStore;
+use crate::query::format::{format_results, OutputFormat};
+use crate::query::search;
+use crate::repo;
+use crate::sync::scanner;
+
 #[derive(Clone, Debug)]
 pub enum IndexSource {
     Url(String),
     Path(PathBuf),
 }
 
-impl IndexSource {
-    fn from_str(s: &str) -> std::result::Result<Self, String> {
+impl std::str::FromStr for IndexSource {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
         if s.starts_with("https://") {
             return Ok(IndexSource::Url(s.to_string()));
         }
@@ -30,21 +43,6 @@ impl std::fmt::Display for IndexSource {
     }
 }
 
-fn parse_index_source(s: &str) -> std::result::Result<IndexSource, String> {
-    IndexSource::from_str(s)
-}
-
-use crate::chunker::ChunkerConfig;
-use crate::config::Config;
-use crate::embedder::Embedder;
-use crate::index::chunks::ChunkStore;
-use crate::index::manifest::Manifest;
-use crate::index::store::VectorStore;
-use crate::query::format::{format_results, OutputFormat};
-use crate::query::search;
-use crate::repo;
-use crate::sync::scanner;
-
 #[derive(Parser)]
 #[command(name = "rag", version, about = "Local RAG — semantic search over your documentation")]
 pub struct Cli {
@@ -57,7 +55,7 @@ pub enum Commands {
     /// Index a repository's markdown files
     Index {
         /// Path or HTTPS URL to a repository
-        #[arg(value_parser = parse_index_source)]
+        #[arg(value_parser = clap::value_parser!(IndexSource))]
         source: IndexSource,
         /// Where to clone a URL (default: derived from repo name)
         #[arg(long)]
@@ -285,19 +283,27 @@ mod tests {
 
     #[test]
     fn test_index_source_parses_https_url() {
-        let src = IndexSource::from_str("https://github.com/foo/bar").unwrap();
+        let src = "https://github.com/foo/bar".parse::<IndexSource>().unwrap();
         assert!(matches!(src, IndexSource::Url(_)));
     }
 
     #[test]
     fn test_index_source_parses_local_path() {
-        let src = IndexSource::from_str("docs/react").unwrap();
+        let src = "docs/react".parse::<IndexSource>().unwrap();
         assert!(matches!(src, IndexSource::Path(_)));
     }
 
     #[test]
     fn test_index_source_rejects_http() {
-        let err = IndexSource::from_str("http://github.com/foo/bar").unwrap_err();
+        let err = "http://github.com/foo/bar"
+            .parse::<IndexSource>()
+            .unwrap_err();
         assert!(err.contains("only HTTPS URLs are supported"));
+    }
+
+    #[test]
+    fn test_index_source_treats_other_schemes_as_path() {
+        let src = "ftp://example.com/repo".parse::<IndexSource>().unwrap();
+        assert!(matches!(src, IndexSource::Path(_)));
     }
 }
