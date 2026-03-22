@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MODEL_TOKENIZER_PATH");
     println!("cargo:rerun-if-env-changed=MODEL_DIM");
     println!("cargo:rerun-if-env-changed=MODEL_MAX_SEQ_LEN");
+    println!("cargo:rerun-if-env-changed=HF_ENDPOINT");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
 
@@ -59,12 +60,11 @@ fn main() {
     let cached_onnx = cache_dir.join("model.onnx");
     let cached_tokenizer = cache_dir.join("tokenizer.json");
 
-    let onnx_url = format!(
-        "https://huggingface.co/{model_repo}/resolve/main/{model_onnx_path}"
-    );
-    let tokenizer_url = format!(
-        "https://huggingface.co/{model_repo}/resolve/main/{model_tokenizer_path}"
-    );
+    let hf_base = env::var("HF_ENDPOINT")
+        .unwrap_or_else(|_| "https://huggingface.co".to_string());
+
+    let onnx_url = format!("{hf_base}/{model_repo}/resolve/main/{model_onnx_path}");
+    let tokenizer_url = format!("{hf_base}/{model_repo}/resolve/main/{model_tokenizer_path}");
 
     download_if_missing(&cached_onnx, &onnx_url, "ONNX model");
     download_if_missing(&cached_tokenizer, &tokenizer_url, "tokenizer");

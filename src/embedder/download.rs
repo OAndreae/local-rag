@@ -8,8 +8,12 @@ pub const MODEL_REPO: &str = "sentence-transformers/all-MiniLM-L6-v2";
 const MODEL_FILE: &str = "onnx/model.onnx";
 const TOKENIZER_FILE: &str = "tokenizer.json";
 
+fn hf_base() -> String {
+    std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string())
+}
+
 fn hf_url(repo: &str, file: &str) -> String {
-    format!("https://huggingface.co/{repo}/resolve/main/{file}")
+    format!("{}/{repo}/resolve/main/{file}", hf_base())
 }
 
 /// Download the all-MiniLM-L6-v2 model to the given directory.
