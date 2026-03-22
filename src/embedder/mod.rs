@@ -42,6 +42,7 @@ impl Embedder {
         #[cfg(feature = "embed-model")]
         {
             let _ = models_dir;
+            tracing::debug!("Using embedded model: {MODEL_REPO_ID}");
             let tokenizer =
                 tokenizer::Tokenizer::from_bytes(MODEL_TOKENIZER_BYTES, MODEL_MAX_SEQ_LEN)?;
             let model = model::OnnxModel::from_bytes(MODEL_ONNX_BYTES, EMBEDDING_DIM)?;
@@ -53,7 +54,8 @@ impl Embedder {
         // Branch 2: ONNX with runtime download (existing behaviour).
         #[cfg(all(feature = "onnx", not(feature = "embed-model")))]
         {
-            let model_dir = models_dir.join("snowflake-arctic-embed-s");
+            let model_dir = models_dir.join("all-MiniLM-L6-v2");
+            tracing::debug!("Using ONNX model: {}", download::MODEL_REPO);
             if !model_dir.join("model.onnx").exists()
                 || !model_dir.join("tokenizer.json").exists()
             {

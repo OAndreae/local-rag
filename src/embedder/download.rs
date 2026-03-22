@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-const MODEL_REPO: &str = "Snowflake/snowflake-arctic-embed-s";
+pub const MODEL_REPO: &str = "sentence-transformers/all-MiniLM-L6-v2";
 const MODEL_FILE: &str = "onnx/model.onnx";
 const TOKENIZER_FILE: &str = "tokenizer.json";
 
@@ -12,7 +12,7 @@ fn hf_url(repo: &str, file: &str) -> String {
     format!("https://huggingface.co/{repo}/resolve/main/{file}")
 }
 
-/// Download the snowflake-arctic-embed-s model to the given directory.
+/// Download the all-MiniLM-L6-v2 model to the given directory.
 pub fn download_model(model_dir: &Path) -> Result<()> {
     fs::create_dir_all(model_dir)?;
 

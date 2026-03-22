@@ -21,7 +21,7 @@ impl OnnxModel {
             .commit_from_file(model_path)
             .map_err(|e| anyhow::anyhow!("Failed to load ONNX model from {}: {e}", model_path.display()))?;
 
-        // For snowflake-arctic-embed-s the output dimension is 384
+        // For all-MiniLM-L6-v2 the output dimension is 384
         let dim = 384;
 
         Ok(OnnxModel { session, dim })
@@ -252,7 +252,7 @@ mod tests {
     #[ignore = "requires downloaded ONNX model"]
     fn infer_batch_matches_individual_infer() {
         let model_dir = std::path::PathBuf::from(env!("HOME"))
-            .join(".local/share/local-rag/models/snowflake-arctic-embed-s");
+            .join(".local/share/local-rag/models/all-MiniLM-L6-v2");
         let mut model = OnnxModel::load(&model_dir.join("model.onnx")).unwrap();
 
         let enc_a = dummy_encoding(vec![101, 7592, 102]);
@@ -276,7 +276,7 @@ mod tests {
     #[ignore = "requires downloaded ONNX model"]
     fn infer_batch_handles_empty_input() {
         let model_dir = std::path::PathBuf::from(env!("HOME"))
-            .join(".local/share/local-rag/models/snowflake-arctic-embed-s");
+            .join(".local/share/local-rag/models/all-MiniLM-L6-v2");
         let mut model = OnnxModel::load(&model_dir.join("model.onnx")).unwrap();
         let result = model.infer_batch(&[]).unwrap();
         assert!(result.is_empty());
@@ -286,7 +286,7 @@ mod tests {
     #[ignore = "requires downloaded ONNX model"]
     fn infer_batch_handles_variable_length_sequences() {
         let model_dir = std::path::PathBuf::from(env!("HOME"))
-            .join(".local/share/local-rag/models/snowflake-arctic-embed-s");
+            .join(".local/share/local-rag/models/all-MiniLM-L6-v2");
         let mut model = OnnxModel::load(&model_dir.join("model.onnx")).unwrap();
 
         let short = dummy_encoding(vec![101, 102]);

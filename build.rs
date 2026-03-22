@@ -20,7 +20,7 @@ fn main() {
     }
 
     let model_repo = env::var("MODEL_REPO")
-        .unwrap_or_else(|_| "Snowflake/snowflake-arctic-embed-s".to_string());
+        .unwrap_or_else(|_| "sentence-transformers/all-MiniLM-L6-v2".to_string());
 
     let model_onnx_path = env::var("MODEL_ONNX_PATH")
         .unwrap_or_else(|_| "onnx/model.onnx".to_string());
