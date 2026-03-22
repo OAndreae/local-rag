@@ -146,14 +146,23 @@ fn cmd_index(
 
     let unresolved_path = match source {
         IndexSource::Path(p) => p,
-        IndexSource::Url(url) => {
-            let d = match dest {
-                Some(d) => d,
-                None => crate::clone::derive_dest(&url)?,
-            };
-            crate::clone::clone_repo(&url, &d)?;
-            d
-        }
+        IndexSource::Url(url) => match dest {
+            Some(d) => {
+                crate::clone::clone_repo(&url, &d)?;
+                d
+            }
+            None => {
+                let d = crate::clone::derive_dest(&url)?;
+                let abs_dest = std::env::current_dir()?.join(&d);
+                if abs_dest.exists() {
+                    println!("Repository already cloned — pulling latest changes...");
+                    crate::clone::pull_repo(&d)?;
+                } else {
+                    crate::clone::clone_repo(&url, &d)?;
+                }
+                d
+            }
+        },
     };
 
     let path = std::fs::canonicalize(&unresolved_path)

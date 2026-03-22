@@ -50,6 +50,34 @@ impl CloneMethod {
     }
 }
 
+/// Pull the latest changes into an existing git repository at `dest`.
+///
+/// `dest` is resolved against the process CWD.
+/// Errors if `git` is not on PATH or the pull fails.
+pub(crate) fn pull_repo(dest: &Path) -> Result<()> {
+    let abs_dest = std::env::current_dir()?.join(dest);
+    tracing::debug!("git -C {} pull", abs_dest.display());
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&abs_dest)
+        .arg("pull")
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                anyhow::anyhow!("`git` is required but was not found on PATH")
+            } else {
+                anyhow::anyhow!("failed to run git: {e}")
+            }
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("git pull failed:\n{stderr}");
+    }
+
+    Ok(())
+}
+
 /// Clone a git repository at `url` into `dest`.
 ///
 /// `dest` is resolved against the process CWD before the existence check.
