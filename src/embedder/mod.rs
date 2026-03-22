@@ -97,18 +97,39 @@ impl Embedder {
     }
 
     pub fn embed_batch(&mut self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        // Cap sub-batch size so the ONNX BFCArena reaches its high-water mark on
+        // the first call and stays stable, rather than growing with every new
+        // largest batch encountered.
+        const MAX_BATCH: usize = 8;
         match &mut self.inner {
             #[cfg(feature = "onnx")]
             EmbedderInner::Onnx { model, tokenizer } => {
-                let encodings = tokenizer.encode_batch(texts)?;
                 let mut results = Vec::with_capacity(texts.len());
-                for enc in &encodings {
-                    let emb = model.infer(&enc.ids, &enc.attention_mask)?;
-                    results.push(emb);
+                for sub_batch in texts.chunks(MAX_BATCH) {
+                    let encodings = tokenizer.encode_batch(sub_batch)?;
+                    results.extend(model.infer_batch(&encodings)?);
                 }
                 Ok(results)
             }
             EmbedderInner::Hash(h) => Ok(texts.iter().map(|t| h.embed(t)).collect()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embed_batch_returns_one_embedding_per_text() {
+        let mut embedder = Embedder {
+            inner: EmbedderInner::Hash(hash_embedder::HashEmbedder::new(384)),
+        };
+        let texts = vec!["hello", "world", "foo"];
+        let embeddings = embedder.embed_batch(&texts).unwrap();
+        assert_eq!(embeddings.len(), texts.len());
+        for emb in &embeddings {
+            assert_eq!(emb.len(), 384);
         }
     }
 }

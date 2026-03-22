@@ -6,9 +6,9 @@ use clap::{Parser, Subcommand};
 use crate::chunker::ChunkerConfig;
 use crate::config::Config;
 use crate::embedder::Embedder;
-use crate::index::chunks::ChunkStore;
+use crate::index::chunks::{ChunkAppendFile, ChunkStore};
 use crate::index::manifest::Manifest;
-use crate::index::store::VectorStore;
+use crate::index::store::{VectorAppendFile, VectorStore};
 use crate::query::format::{format_results, OutputFormat};
 use crate::query::search;
 use crate::repo;
@@ -175,6 +175,13 @@ fn cmd_index(
     let mut manifest = Manifest::open_or_create(&repo_dir.join("manifest.msgpack"))?;
     let mut chunk_store = ChunkStore::open_or_create(&repo_dir.join("chunks.msgpack"))?;
 
+    // If a previous run was interrupted, the manifest may reference chunk IDs
+    // beyond what chunks.msgpack recorded. Advance next_id past them to avoid
+    // assigning the same ID to a different chunk this run.
+    if let Some(max_id) = manifest.max_chunk_id() {
+        chunk_store.advance_next_id(max_id + 1);
+    }
+
     // Scan for changes
     tracing::debug!("Scanning {}", path.display());
     let scan = scanner::scan(&path, &manifest)?;
@@ -217,14 +224,19 @@ fn cmd_index(
         .cloned()
         .collect();
 
-    // Load embedder
+    // Load embedder — thread count is set automatically to available_parallelism()
     tracing::debug!("Loading embedder");
     let mut embedder = Embedder::load(&config.models_dir())?;
     tracing::debug!("Embedder loaded (dim={})", embedder.dim());
     let dim = embedder.dim();
-    let mut vector_store = VectorStore::create(&repo_dir.join("vectors.idx"), dim)?;
 
-    // Chunk and embed new + changed files
+    // Open append files for write-through saving during indexing.
+    let vector_append_path = repo_dir.join("vectors.append");
+    let chunk_append_path = repo_dir.join("chunks.append");
+    let mut vector_append = VectorAppendFile::open(&vector_append_path, dim)?;
+    let mut chunk_append = ChunkAppendFile::open(&chunk_append_path)?;
+
+    // Chunk and embed new + changed files, writing each record to disk immediately.
     let total = files_to_index.len();
     for (i, file) in files_to_index.iter().enumerate() {
         let relative = file.strip_prefix(&path).unwrap_or(file);
@@ -246,34 +258,31 @@ fn cmd_index(
         let hash = scanner::hash_file(file)?;
         let mut chunk_ids = Vec::new();
         for (chunk, embedding) in chunks.into_iter().zip(embeddings.iter()) {
-            let id = chunk_store.insert(chunk);
-            vector_store.add(id, embedding)?;
+            let id = chunk_store.insert(chunk.clone());
+            chunk_append.append(id, &chunk)?;
+            vector_append.append(id, embedding)?;
             chunk_ids.push(id);
         }
-
         manifest.insert_file(file.clone(), hash, chunk_ids);
+        // Save after each file so an interrupted run leaves the manifest in a
+        // consistent state. On restart, the scanner will see these files as
+        // unchanged and skip them, reusing the data already in the append files.
+        manifest.save()?;
     }
 
-    // Re-embed unchanged file chunks into the new vector store
-    tracing::debug!(
-        "Re-embedding {} unchanged files",
-        scan.unchanged_files.len()
-    );
-    for file in &scan.unchanged_files {
-        tracing::debug!("Re-embedding {}", file.display());
-        if let Some(entry) = manifest.get_file(file) {
-            for &id in &entry.chunk_ids {
-                if let Some(chunk) = chunk_store.get(id) {
-                    let emb = embedder.embed_one(&chunk.text)?;
-                    vector_store.add(id, &emb)?;
-                }
-            }
-        }
-    }
+    // Flush append files (drop closes the underlying file handles).
+    drop(vector_append);
+    drop(chunk_append);
 
-    tracing::debug!("Saving index data");
-    vector_store.save()?;
-    chunk_store.save()?;
+    // Compact: merge append files into main store files, applying deletions.
+    tracing::debug!("Compacting index data");
+    let vector_main_path = repo_dir.join("vectors.idx");
+    let chunk_main_path = repo_dir.join("chunks.msgpack");
+    VectorStore::compact(&vector_main_path, &vector_append_path, dim, &removed_ids)?;
+    ChunkStore::compact(&chunk_main_path, &chunk_append_path, &removed_ids)?;
+
+    // The manifest is small — save it in the original single-write style.
+    tracing::debug!("Saving manifest");
     manifest.save()?;
 
     println!(

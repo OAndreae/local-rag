@@ -90,6 +90,15 @@ impl Manifest {
         Ok(())
     }
 
+    /// Return the highest chunk ID referenced by any file entry, or `None` if empty.
+    /// Used to advance `ChunkStore::next_id` after an interrupted run.
+    pub fn max_chunk_id(&self) -> Option<u64> {
+        self.files
+            .values()
+            .flat_map(|e| e.chunk_ids.iter().copied())
+            .max()
+    }
+
     pub fn file_count(&self) -> usize {
         self.files.len()
     }
