@@ -279,6 +279,14 @@ fn cmd_index(
 
     // Chunk and embed new + changed files, writing each record to disk immediately.
     let total = files_to_index.len();
+    let progress = indicatif::ProgressBar::new(total as u64);
+    progress.set_style(
+        indicatif::ProgressStyle::with_template(
+            "Embedding  [{bar:40}] {pos}/{len} files",
+        )
+        .unwrap()
+        .progress_chars("=> "),
+    );
     for (i, file) in files_to_index.iter().enumerate() {
         let relative = file.strip_prefix(&path).unwrap_or(file);
         tracing::debug!("[{}/{}] Chunking {}", i + 1, total, relative.display());
@@ -309,7 +317,9 @@ fn cmd_index(
         // consistent state. On restart, the scanner will see these files as
         // unchanged and skip them, reusing the data already in the append files.
         manifest.save()?;
+        progress.inc(1);
     }
+    progress.finish_and_clear();
 
     // Flush append files (drop closes the underlying file handles).
     drop(vector_append);

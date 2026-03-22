@@ -42,6 +42,9 @@ rayon = "1"
 # Glob matching
 globset = "0.4"
 
+# Progress bar
+indicatif = "0.17"
+
 # Misc
 anyhow = "1"
 dirs = "6"
