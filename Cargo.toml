@@ -48,8 +48,12 @@ tempfile = "3"
 tempfile = "3"
 
 [features]
-default = []
+default = ["onnx"]
 onnx = ["ort", "ndarray", "tokenizers", "ureq"]
+embed-model = ["onnx"]
+
+[build-dependencies]
+ureq = "3"
 
 [profile.release]
 lto = true

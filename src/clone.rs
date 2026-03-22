@@ -72,6 +72,7 @@ pub(crate) fn clone_repo(url: &str, dest: &Path) -> Result<()> {
 }
 
 fn clone_https(url: &str, dest: &Path) -> Result<()> {
+    tracing::debug!("git clone --depth=1 {} {}", url, dest.display());
     let output = std::process::Command::new("git")
         .args(["clone", "--depth=1", url])
         .arg(dest)

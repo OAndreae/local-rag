@@ -76,6 +76,7 @@ pub fn scan(root: &Path, manifest: &Manifest) -> Result<ScanResult> {
 }
 
 fn walk_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    tracing::debug!("Walking {}", dir.display());
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("Failed to read directory {}", dir.display()))?;
 
@@ -88,12 +89,14 @@ fn walk_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
             let name_str = name.to_string_lossy();
             // Skip hidden directories and known junk directories
             if name_str.starts_with('.') || SKIP_DIRS.contains(&name_str.as_ref()) {
+                tracing::debug!("Skipping directory {}", path.display());
                 continue;
             }
             walk_dir(&path, files)?;
         } else if path.is_file() {
             if let Some(ext) = path.extension() {
                 if SUPPORTED_EXTENSIONS.contains(&ext.to_string_lossy().as_ref()) {
+                    tracing::debug!("Found {}", path.display());
                     files.push(path);
                 }
             }

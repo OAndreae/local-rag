@@ -27,6 +27,18 @@ impl OnnxModel {
         Ok(OnnxModel { session, dim })
     }
 
+    #[cfg(feature = "embed-model")]
+    pub fn from_bytes(bytes: &'static [u8], dim: usize) -> Result<Self> {
+        let session = Session::builder()
+            .map_err(|e| anyhow::anyhow!("Failed to create ONNX session builder: {e}"))?
+            .with_intra_threads(4)
+            .map_err(|e| anyhow::anyhow!("Failed to set thread count: {e}"))?
+            .commit_from_memory(bytes)
+            .map_err(|e| anyhow::anyhow!("Failed to load ONNX model from bytes: {e}"))?;
+
+        Ok(OnnxModel { session, dim })
+    }
+
     pub fn dim(&self) -> usize {
         self.dim
     }

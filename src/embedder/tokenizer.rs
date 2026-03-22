@@ -23,6 +23,14 @@ impl Tokenizer {
         })
     }
 
+    #[cfg(feature = "embed-model")]
+    pub fn from_bytes(bytes: &[u8], max_length: usize) -> Result<Self> {
+        let inner = tokenizers::Tokenizer::from_bytes(bytes)
+            .map_err(|e| anyhow::anyhow!("Failed to load tokenizer from bytes: {e}"))?;
+
+        Ok(Tokenizer { inner, max_length })
+    }
+
     pub fn encode(&self, text: &str) -> Result<Encoding> {
         let encoding = self
             .inner

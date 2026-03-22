@@ -48,6 +48,9 @@ impl std::fmt::Display for IndexSource {
 #[derive(Parser)]
 #[command(name = "rag", version, about = "Local RAG — semantic search over your documentation")]
 pub struct Cli {
+    /// Enable debug logging
+    #[arg(long, global = true)]
+    pub debug: bool,
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -111,13 +114,13 @@ pub fn run(cli: Cli) -> Result<()> {
             dest,
             profile: _profile,
             name,
-        } => cmd_index(&config, source, dest, name),
+        } => cmd_index(&config, source, dest, name, cli.debug),
         Commands::Query {
             query,
             top_k,
             repo: repo_filter,
             format,
-        } => cmd_query(&config, &query, top_k, repo_filter.as_deref(), &format),
+        } => cmd_query(&config, &query, top_k, repo_filter.as_deref(), &format, cli.debug),
         Commands::Repos { action } => match action {
             RepoAction::List => repo::cmd_list(&config),
             RepoAction::Info { name } => repo::cmd_info(&config, &name),
@@ -132,7 +135,9 @@ fn cmd_index(
     source: IndexSource,
     dest: Option<PathBuf>,
     name: Option<String>,
+    debug: bool,
 ) -> Result<()> {
+    let started_at = std::time::Instant::now();
     if let IndexSource::Path(_) = &source {
         if dest.is_some() {
             anyhow::bail!("`--dest` is only valid when indexing a URL source");
@@ -171,7 +176,15 @@ fn cmd_index(
     let mut chunk_store = ChunkStore::open_or_create(&repo_dir.join("chunks.msgpack"))?;
 
     // Scan for changes
+    tracing::debug!("Scanning {}", path.display());
     let scan = scanner::scan(&path, &manifest)?;
+    tracing::debug!(
+        "Scan complete: {} new, {} changed, {} deleted, {} unchanged",
+        scan.new_files.len(),
+        scan.changed_files.len(),
+        scan.deleted_files.len(),
+        scan.unchanged_files.len(),
+    );
 
     if scan.is_empty() {
         println!("Nothing to index — all files are up to date.");
@@ -189,6 +202,7 @@ fn cmd_index(
     // Remove chunks for deleted + changed files
     let mut removed_ids = Vec::new();
     for file in scan.deleted_files.iter().chain(scan.changed_files.iter()) {
+        tracing::debug!("Removing stale chunks for {}", file.display());
         let ids = chunk_store.remove_by_file(file);
         removed_ids.extend(ids);
         manifest.remove_file(file);
@@ -204,16 +218,27 @@ fn cmd_index(
         .collect();
 
     // Load embedder
+    tracing::debug!("Loading embedder");
     let mut embedder = Embedder::load(&config.models_dir())?;
+    tracing::debug!("Embedder loaded (dim={})", embedder.dim());
     let dim = embedder.dim();
     let mut vector_store = VectorStore::create(&repo_dir.join("vectors.idx"), dim)?;
 
     // Chunk and embed new + changed files
-    for file in &files_to_index {
+    let total = files_to_index.len();
+    for (i, file) in files_to_index.iter().enumerate() {
         let relative = file.strip_prefix(&path).unwrap_or(file);
+        tracing::debug!("[{}/{}] Chunking {}", i + 1, total, relative.display());
         let content = std::fs::read_to_string(file)
             .with_context(|| format!("Failed to read {}", file.display()))?;
         let chunks = crate::chunker::markdown::chunk_markdown(&content, relative, &chunker_config);
+        tracing::debug!(
+            "[{}/{}] Embedding {} chunks for {}",
+            i + 1,
+            total,
+            chunks.len(),
+            relative.display()
+        );
 
         let texts: Vec<&str> = chunks.iter().map(|c| c.text.as_str()).collect();
         let embeddings = embedder.embed_batch(&texts)?;
@@ -230,7 +255,12 @@ fn cmd_index(
     }
 
     // Re-embed unchanged file chunks into the new vector store
+    tracing::debug!(
+        "Re-embedding {} unchanged files",
+        scan.unchanged_files.len()
+    );
     for file in &scan.unchanged_files {
+        tracing::debug!("Re-embedding {}", file.display());
         if let Some(entry) = manifest.get_file(file) {
             for &id in &entry.chunk_ids {
                 if let Some(chunk) = chunk_store.get(id) {
@@ -241,6 +271,7 @@ fn cmd_index(
         }
     }
 
+    tracing::debug!("Saving index data");
     vector_store.save()?;
     chunk_store.save()?;
     manifest.save()?;
@@ -253,6 +284,9 @@ fn cmd_index(
         scan.deleted_files.len(),
         chunk_store.len(),
     );
+    if debug {
+        println!("Indexed in {:.2?}", started_at.elapsed());
+    }
 
     Ok(())
 }
@@ -263,7 +297,9 @@ fn cmd_query(
     top_k: usize,
     repo_filter: Option<&str>,
     format: &str,
+    debug: bool,
 ) -> Result<()> {
+    let started_at = std::time::Instant::now();
     let output_format = match format {
         "json" => OutputFormat::Json,
         _ => OutputFormat::Text,
@@ -281,6 +317,9 @@ fn cmd_query(
 
     let output = format_results(&results, output_format);
     println!("{output}");
+    if debug {
+        println!("Queried in {:.2?}", started_at.elapsed());
+    }
 
     Ok(())
 }

@@ -5,6 +5,9 @@ pub mod model;
 #[cfg(feature = "onnx")]
 pub mod tokenizer;
 
+#[cfg(feature = "embed-model")]
+include!(concat!(env!("OUT_DIR"), "/model_config.rs"));
+
 mod hash_embedder;
 
 use std::path::Path;
@@ -29,22 +32,41 @@ enum EmbedderInner {
 }
 
 impl Embedder {
-    /// Load the embedder. With `onnx` feature, downloads and loads the ONNX model.
-    /// Without it, uses a hash-based fallback.
+    /// Load the embedder.
+    ///
+    /// - With `embed-model` feature: uses the model embedded at compile time (no I/O).
+    /// - With `onnx` only: downloads and loads the ONNX model at runtime.
+    /// - With neither: falls back to a hash-based embedder.
     pub fn load(models_dir: &Path) -> Result<Self> {
-        #[cfg(feature = "onnx")]
+        // Branch 1: model embedded at compile time.
+        #[cfg(feature = "embed-model")]
+        {
+            let _ = models_dir;
+            let tokenizer =
+                tokenizer::Tokenizer::from_bytes(MODEL_TOKENIZER_BYTES, MODEL_MAX_SEQ_LEN)?;
+            let model = model::OnnxModel::from_bytes(MODEL_ONNX_BYTES, EMBEDDING_DIM)?;
+            return Ok(Embedder {
+                inner: EmbedderInner::Onnx { model, tokenizer },
+            });
+        }
+
+        // Branch 2: ONNX with runtime download (existing behaviour).
+        #[cfg(all(feature = "onnx", not(feature = "embed-model")))]
         {
             let model_dir = models_dir.join("snowflake-arctic-embed-s");
-            if !model_dir.join("model.onnx").exists() || !model_dir.join("tokenizer.json").exists() {
+            if !model_dir.join("model.onnx").exists()
+                || !model_dir.join("tokenizer.json").exists()
+            {
                 download::download_model(&model_dir)?;
             }
             let tokenizer = tokenizer::Tokenizer::load(&model_dir.join("tokenizer.json"))?;
             let model = model::OnnxModel::load(&model_dir.join("model.onnx"))?;
-            Ok(Embedder {
+            return Ok(Embedder {
                 inner: EmbedderInner::Onnx { model, tokenizer },
-            })
+            });
         }
 
+        // Branch 3: no ONNX — hash-based fallback.
         #[cfg(not(feature = "onnx"))]
         {
             let _ = models_dir;
