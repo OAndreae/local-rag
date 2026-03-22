@@ -29,7 +29,7 @@ Then use `rag query "your question"` to search.
 ## Configuration
 
 The config file is stored at `~/.config/rag/config.toml`.
-You can customize chunk sizes and embedding profiles.
+You can customize chunk sizes and other settings.
 "#,
     )
     .unwrap();
@@ -42,7 +42,6 @@ You can customize chunk sizes and embedding profiles.
 
 The `index` command accepts a path and optional flags:
 
-- `--profile`: Choose between "fast" and "quality"
 - `--name`: Give the repository a custom name
 
 ## Query API
@@ -69,8 +68,7 @@ You can manually download the model files from HuggingFace.
 
 ### Slow Indexing
 
-For large repositories, use the `--profile fast` flag.
-The quality profile is more accurate but significantly slower.
+For large repositories, consider reducing the batch size in the config file.
 
 ### Out of Memory
 

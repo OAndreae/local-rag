@@ -66,9 +66,6 @@ pub enum Commands {
         /// Where to clone the repository (only valid with a URL source; default: derived from repo name)
         #[arg(long)]
         dest: Option<PathBuf>,
-        /// Embedding profile: "fast" (arctic-embed-s, 384d) or "quality" (future)
-        #[arg(long, default_value = "fast")]
-        profile: String,
         /// Optional display name for the repo
         #[arg(long)]
         name: Option<String>,
@@ -118,7 +115,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Commands::Index {
             source,
             dest,
-            profile: _profile,
             name,
             include,
         } => cmd_index(&config, source, dest, name, include, cli.debug),
