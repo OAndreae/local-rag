@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use globset::{GlobBuilder, GlobSetBuilder};
 
 use crate::chunker::ChunkerConfig;
 use crate::config::Config;
@@ -71,6 +72,11 @@ pub enum Commands {
         /// Optional display name for the repo
         #[arg(long)]
         name: Option<String>,
+        /// Only index files matching at least one of these glob patterns
+        /// (relative to the repo root, e.g. "docs/**"). Can be repeated.
+        /// When omitted, all .md/.mdx files are indexed.
+        #[arg(long, value_name = "PATTERN")]
+        include: Vec<String>,
     },
     /// Query indexed documentation
     Query {
@@ -114,7 +120,8 @@ pub fn run(cli: Cli) -> Result<()> {
             dest,
             profile: _profile,
             name,
-        } => cmd_index(&config, source, dest, name, cli.debug),
+            include,
+        } => cmd_index(&config, source, dest, name, include, cli.debug),
         Commands::Query {
             query,
             top_k,
@@ -135,6 +142,7 @@ fn cmd_index(
     source: IndexSource,
     dest: Option<PathBuf>,
     name: Option<String>,
+    include: Vec<String>,
     debug: bool,
 ) -> Result<()> {
     let started_at = std::time::Instant::now();
@@ -180,20 +188,56 @@ fn cmd_index(
     // Save repo registration
     repo::register_repo(config, &repo_name, &path)?;
 
-    // Load stores
     let mut manifest = Manifest::open_or_create(&repo_dir.join("manifest.msgpack"))?;
-    let mut chunk_store = ChunkStore::open_or_create(&repo_dir.join("chunks.msgpack"))?;
 
-    // If a previous run was interrupted, the manifest may reference chunk IDs
-    // beyond what chunks.msgpack recorded. Advance next_id past them to avoid
-    // assigning the same ID to a different chunk this run.
+    // Load embedder early — dim is needed to read vector append files during
+    // the startup compact, before the scan runs.
+    tracing::debug!("Loading embedder");
+    let mut embedder = Embedder::load(&config.models_dir())?;
+    tracing::debug!("Embedder loaded (dim={})", embedder.dim());
+    let dim = embedder.dim();
+
+    let vector_main_path = repo_dir.join("vectors.idx");
+    let vector_append_path = repo_dir.join("vectors.append");
+    let chunk_main_path = repo_dir.join("chunks.msgpack");
+    let chunk_append_path = repo_dir.join("chunks.append");
+
+    // Merge any append files left by a previous interrupted run before scanning.
+    // Without this, a run that saves all per-file manifests but crashes before
+    // compact would leave the scanner returning "nothing to index" while the
+    // embedded data sits stranded in the append files indefinitely.
+    if vector_append_path.exists() || chunk_append_path.exists() {
+        tracing::debug!("Merging leftover append files from interrupted run");
+        VectorStore::compact(&vector_main_path, &vector_append_path, dim, &[])?;
+        ChunkStore::compact(&chunk_main_path, &chunk_append_path, &[])?;
+    }
+
+    // Load chunk_store after any startup compact so it reflects up-to-date state.
+    let mut chunk_store = ChunkStore::open_or_create(&chunk_main_path)?;
+
+    // If a previous run was interrupted mid-loop (before all per-file manifests
+    // were saved), the manifest may reference IDs beyond what chunks.msgpack
+    // recorded. Advance next_id past them to avoid collisions.
     if let Some(max_id) = manifest.max_chunk_id() {
         chunk_store.advance_next_id(max_id + 1);
     }
 
+    // Compile include patterns into a GlobSet. An empty set means "no filter".
+    let include_globs = {
+        let mut builder = GlobSetBuilder::new();
+        for pattern in &include {
+            let glob = GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()
+                .with_context(|| format!("Invalid glob pattern: `{pattern}`"))?;
+            builder.add(glob);
+        }
+        builder.build()?
+    };
+
     // Scan for changes
     tracing::debug!("Scanning {}", path.display());
-    let scan = scanner::scan(&path, &manifest)?;
+    let scan = scanner::scan(&path, &manifest, &include_globs)?;
     tracing::debug!(
         "Scan complete: {} new, {} changed, {} deleted, {} unchanged",
         scan.new_files.len(),
@@ -233,15 +277,7 @@ fn cmd_index(
         .cloned()
         .collect();
 
-    // Load embedder — thread count is set automatically to available_parallelism()
-    tracing::debug!("Loading embedder");
-    let mut embedder = Embedder::load(&config.models_dir())?;
-    tracing::debug!("Embedder loaded (dim={})", embedder.dim());
-    let dim = embedder.dim();
-
     // Open append files for write-through saving during indexing.
-    let vector_append_path = repo_dir.join("vectors.append");
-    let chunk_append_path = repo_dir.join("chunks.append");
     let mut vector_append = VectorAppendFile::open(&vector_append_path, dim)?;
     let mut chunk_append = ChunkAppendFile::open(&chunk_append_path)?;
 
@@ -285,8 +321,6 @@ fn cmd_index(
 
     // Compact: merge append files into main store files, applying deletions.
     tracing::debug!("Compacting index data");
-    let vector_main_path = repo_dir.join("vectors.idx");
-    let chunk_main_path = repo_dir.join("chunks.msgpack");
     VectorStore::compact(&vector_main_path, &vector_append_path, dim, &removed_ids)?;
     ChunkStore::compact(&chunk_main_path, &chunk_append_path, &removed_ids)?;
 

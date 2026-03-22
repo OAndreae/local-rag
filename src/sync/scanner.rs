@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use globset::GlobSet;
 
 use crate::index::manifest::Manifest;
 
@@ -35,9 +36,13 @@ const SKIP_DIRS: &[&str] = &[
 const SUPPORTED_EXTENSIONS: &[&str] = &["md", "mdx"];
 
 /// Scan a directory tree and diff against the manifest.
-pub fn scan(root: &Path, manifest: &Manifest) -> Result<ScanResult> {
+///
+/// If `include` is non-empty, only files whose path (relative to `root`)
+/// matches at least one pattern are indexed. An empty `GlobSet` skips
+/// filtering entirely (the default when `--include` is not specified).
+pub fn scan(root: &Path, manifest: &Manifest, include: &GlobSet) -> Result<ScanResult> {
     let mut found_files: Vec<PathBuf> = Vec::new();
-    walk_dir(root, &mut found_files)?;
+    walk_dir(root, root, &mut found_files, include)?;
 
     let mut new_files = Vec::new();
     let mut changed_files = Vec::new();
@@ -75,7 +80,7 @@ pub fn scan(root: &Path, manifest: &Manifest) -> Result<ScanResult> {
     })
 }
 
-fn walk_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+fn walk_dir(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, include: &GlobSet) -> Result<()> {
     tracing::debug!("Walking {}", dir.display());
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("Failed to read directory {}", dir.display()))?;
@@ -92,12 +97,17 @@ fn walk_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
                 tracing::debug!("Skipping directory {}", path.display());
                 continue;
             }
-            walk_dir(&path, files)?;
+            walk_dir(root, &path, files, include)?;
         } else if path.is_file() {
             if let Some(ext) = path.extension() {
                 if SUPPORTED_EXTENSIONS.contains(&ext.to_string_lossy().as_ref()) {
-                    tracing::debug!("Found {}", path.display());
-                    files.push(path);
+                    let relative = path.strip_prefix(root).unwrap_or(&path);
+                    if include.is_empty() || include.is_match(relative) {
+                        tracing::debug!("Found {}", path.display());
+                        files.push(path);
+                    } else {
+                        tracing::debug!("Skipping (not matched by --include) {}", path.display());
+                    }
                 }
             }
         }
@@ -115,7 +125,26 @@ pub fn hash_file(path: &Path) -> Result<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
+    use globset::{GlobBuilder, GlobSetBuilder};
+
     use super::*;
+
+    fn no_filter() -> GlobSet {
+        GlobSetBuilder::new().build().unwrap()
+    }
+
+    fn include(patterns: &[&str]) -> GlobSet {
+        let mut builder = GlobSetBuilder::new();
+        for pattern in patterns {
+            builder.add(
+                GlobBuilder::new(pattern)
+                    .literal_separator(true)
+                    .build()
+                    .unwrap(),
+            );
+        }
+        builder.build().unwrap()
+    }
 
     #[test]
     fn test_scan_new_files() {
@@ -127,7 +156,7 @@ mod tests {
         let manifest_path = dir.path().join("manifest.msgpack");
         let manifest = Manifest::open_or_create(&manifest_path).unwrap();
 
-        let result = scan(dir.path(), &manifest).unwrap();
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
         assert_eq!(result.new_files.len(), 2);
         assert!(result.changed_files.is_empty());
         assert!(result.deleted_files.is_empty());
@@ -143,7 +172,7 @@ mod tests {
         let mut manifest = Manifest::open_or_create(&manifest_path).unwrap();
         manifest.insert_file(file_path.clone(), [0u8; 32], vec![1]); // wrong hash
 
-        let result = scan(dir.path(), &manifest).unwrap();
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
         assert_eq!(result.changed_files.len(), 1);
         assert!(result.new_files.is_empty());
     }
@@ -160,7 +189,7 @@ mod tests {
             vec![1],
         );
 
-        let result = scan(dir.path(), &manifest).unwrap();
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
         assert_eq!(result.deleted_files.len(), 1);
     }
 
@@ -176,7 +205,7 @@ mod tests {
         let mut manifest = Manifest::open_or_create(&manifest_path).unwrap();
         manifest.insert_file(file_path.clone(), hash, vec![1]);
 
-        let result = scan(dir.path(), &manifest).unwrap();
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
         assert_eq!(result.unchanged_files.len(), 1);
         assert!(result.new_files.is_empty());
         assert!(result.changed_files.is_empty());
@@ -192,7 +221,56 @@ mod tests {
         let manifest_path = dir.path().join("manifest.msgpack");
         let manifest = Manifest::open_or_create(&manifest_path).unwrap();
 
-        let result = scan(dir.path(), &manifest).unwrap();
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
         assert_eq!(result.new_files.len(), 1);
+    }
+
+    #[test]
+    fn test_include_restricts_to_matching_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::create_dir_all(dir.path().join("api")).unwrap();
+        std::fs::write(dir.path().join("docs/guide.md"), "# Guide").unwrap();
+        std::fs::write(dir.path().join("api/reference.md"), "# API").unwrap();
+
+        let manifest_path = dir.path().join("manifest.msgpack");
+        let manifest = Manifest::open_or_create(&manifest_path).unwrap();
+
+        let result = scan(dir.path(), &manifest, &include(&["docs/**"])).unwrap();
+        assert_eq!(result.new_files.len(), 1);
+        assert!(result.new_files[0].ends_with("docs/guide.md"));
+    }
+
+    #[test]
+    fn test_include_multiple_patterns() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::create_dir_all(dir.path().join("api")).unwrap();
+        std::fs::create_dir_all(dir.path().join("other")).unwrap();
+        std::fs::write(dir.path().join("docs/a.md"), "# A").unwrap();
+        std::fs::write(dir.path().join("api/b.md"), "# B").unwrap();
+        std::fs::write(dir.path().join("other/c.md"), "# C").unwrap();
+
+        let manifest_path = dir.path().join("manifest.msgpack");
+        let manifest = Manifest::open_or_create(&manifest_path).unwrap();
+
+        let result = scan(dir.path(), &manifest, &include(&["docs/**", "api/**"])).unwrap();
+        assert_eq!(result.new_files.len(), 2);
+        assert!(!result.new_files.iter().any(|f| f.ends_with("other/c.md")));
+    }
+
+    #[test]
+    fn test_include_empty_indexes_all() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+        std::fs::create_dir_all(dir.path().join("api")).unwrap();
+        std::fs::write(dir.path().join("docs/a.md"), "# A").unwrap();
+        std::fs::write(dir.path().join("api/b.md"), "# B").unwrap();
+
+        let manifest_path = dir.path().join("manifest.msgpack");
+        let manifest = Manifest::open_or_create(&manifest_path).unwrap();
+
+        let result = scan(dir.path(), &manifest, &no_filter()).unwrap();
+        assert_eq!(result.new_files.len(), 2);
     }
 }
