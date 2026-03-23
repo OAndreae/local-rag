@@ -11,11 +11,11 @@ Index markdown files from a directory or GitHub repository, then query them with
 # Hash-based embedder (no model required — good for testing)
 cargo build --release
 
-# ONNX embedder — downloads snowflake-arctic-embed-s at first run
+# ONNX embedder — downloads all-MiniLM-L6-v2 at first run
 cargo build --features onnx --release
 
 # Self-contained binary — model baked in at compile time (see Embedding Models)
-MODEL_REPO=Snowflake/snowflake-arctic-embed-s MODEL_DIM=384 \
+MODEL_REPO=sentence-transformers/all-MiniLM-L6-v2 MODEL_DIM=384 \
   cargo build --features embed-model --release
 ```
 
@@ -87,7 +87,7 @@ Set the following environment variables at build time:
 
 | Variable | Default | Description |
 |---|---|---|
-| `MODEL_REPO` | `Snowflake/snowflake-arctic-embed-s` | HuggingFace repository (`owner/name`) |
+| `MODEL_REPO` | `sentence-transformers/all-MiniLM-L6-v2` | HuggingFace repository (`owner/name`) |
 | `MODEL_ONNX_PATH` | `onnx/model.onnx` | Path to the ONNX file within the repo |
 | `MODEL_TOKENIZER_PATH` | `tokenizer.json` | Path to the tokenizer file within the repo |
 | `MODEL_DIM` | `384` | Embedding dimension of the model |
@@ -118,7 +118,7 @@ Index data is stored in `~/.local/share/rag/` by default (follows the XDG base d
 
 **Chunking** — markdown files are split into chunks of up to 512 tokens. Splits respect heading hierarchy, keep code blocks atomic, and overlap adjacent chunks by 64 tokens to preserve context across boundaries.
 
-**Embedding** — chunks are embedded with [Snowflake Arctic Embed S](https://huggingface.co/Snowflake/snowflake-arctic-embed-s) (384 dimensions) via ONNX Runtime, or a deterministic hash-based fallback when built without the `onnx` feature. Embeddings are L2-normalised before storage.
+**Embedding** — chunks are embedded with [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (384 dimensions) via ONNX Runtime, or a deterministic hash-based fallback when built without the `onnx` feature. Embeddings are L2-normalised before storage.
 
 **Indexing** — embeddings are stored in a flat in-memory index serialised with MessagePack. Search is brute-force cosine similarity (dot product of normalised vectors), which is efficient up to ~100k chunks. Incremental re-indexing skips unchanged files using BLAKE3 content hashes.
 
